@@ -97,3 +97,43 @@ def test_click_started_recording_survives_other_keys():
     assert events == ["start"]
     _tap(hk, keyboard.Key.ctrl_l, keyboard.Key.space)
     assert events == ["start", "stop"]
+
+
+def _held_past_limit(mode):
+    """按住快捷键直到录音到时限，期间一直有自动重复"""
+    hk, events = _make(["ctrl", "space"], mode)
+    hk._on_press(keyboard.Key.ctrl_l)
+    hk._on_press(keyboard.Key.space)
+    assert events == ["start"]
+    hk._press_times = {k: 0 for k in hk._press_times}  # 早已超过卡键阈值
+    hk.stop_at_limit()
+    return hk, events
+
+
+def test_held_key_does_not_restart_after_limit():
+    """被东西压住：到时限停下后，自动重复、卡键清理、粘贴都不能让它再开始录音"""
+    for mode in ("hold", "toggle"):
+        hk, events = _held_past_limit(mode)
+        hk._on_press(keyboard.Key.ctrl_l)
+        hk._on_press(keyboard.Key.space)
+        hk._purge_stale_keys()
+        hk.pause()
+        hk.resume()
+        for _ in range(3):
+            hk._on_press(keyboard.Key.ctrl_l)
+            hk._on_press(keyboard.Key.space)
+        assert events == ["start"], mode
+        # 松开后恢复正常
+        hk._on_release(keyboard.Key.space)
+        hk._on_release(keyboard.Key.ctrl_l)
+        _tap(hk, keyboard.Key.ctrl_l, keyboard.Key.space)
+        assert events[:2] == ["start", "start"], mode
+
+
+def test_lost_release_recovers_after_limit():
+    """松键事件丢了（没有自动重复）：卡键清理后，下一次按键立即可用"""
+    hk, events = _held_past_limit("hold")
+    hk.clear_x11_modifiers = lambda: None
+    hk._purge_stale_keys()
+    _tap(hk, keyboard.Key.ctrl_l, keyboard.Key.space)
+    assert events == ["start", "start", "stop"]

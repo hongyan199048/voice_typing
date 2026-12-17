@@ -88,6 +88,7 @@ class HotkeyManager:
         self._press_time = None
         self._long_press_timer = None
         self._paused = False
+        self._wait_release = False     # 录音到时限被停时快捷键还按着：松开前不再触发
         self._stale_timer_running = False
         self._mode = "hold"
 
@@ -151,6 +152,13 @@ class HotkeyManager:
         with self._lock:
             self._recording = False
 
+    def stop_at_limit(self):
+        """录音到时限：清「录音中」标记、不回调 on_stop。快捷键若还按着（被东西压住 / 丢了松键），
+        必须先松开才能再次触发，否则按键自动重复会立刻又开始录音"""
+        with self._lock:
+            self._recording = False
+            self._wait_release = bool(self._hotkey_set) and self._hotkey_set.issubset(self._keys)
+
     def toggle(self):
         """浮窗单击头像：未录音则开始、录音中则结束，与切换模式按一下快捷键等效"""
         with self._lock:
@@ -206,6 +214,7 @@ class HotkeyManager:
             self._keys.clear()
             self._press_times.clear()
             self._recording = False
+            self._wait_release = False
 
     def _start_stale_checker(self):
         self._stop_stale_checker()
@@ -236,6 +245,8 @@ class HotkeyManager:
                 for k in stale:
                     self._keys.discard(k)
                     self._press_times.pop(k, None)
+                    if k in self._hotkey_set:
+                        self._wait_release = False
                 if self._mode == "toggle":
                     pass  # 切换模式下松键不影响录音，只清理残留按键
                 elif self._is_long_press:
@@ -304,11 +315,12 @@ class HotkeyManager:
         with self._lock:
             k = _norm(key)
             if k in self._keys:
+                self._press_times[k] = time.time()  # 自动重复说明键真的还按着，不算卡键
                 return
             self._keys.add(k)
             self._press_times[k] = time.time()
 
-            if not self._hotkey_set or self._paused:
+            if not self._hotkey_set or self._paused or self._wait_release:
                 return
 
             if self._mode == "toggle":
@@ -336,6 +348,8 @@ class HotkeyManager:
             k = _norm(key)
             self._keys.discard(k)
             self._press_times.pop(k, None)
+            if k in self._hotkey_set:
+                self._wait_release = False
 
             if not self._hotkey_set or self._paused or self._mode == "toggle":
                 return

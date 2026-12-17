@@ -22,6 +22,9 @@ from voice_typing.ui.overlay import OverlayWindow
 from voice_typing.recorder import Recorder
 
 
+# 单次录音上限：快捷键被压住或丢了松键时，防止一直录音、一直计费
+MAX_RECORDING_SEC = 5 * 60
+
 # 润色厂商 → (base_url, model, config 中的 API Key 字段)。全部走 OpenAI 兼容接口，
 # 所以一份调用代码即可，新增厂商只加一行。
 _LLM_PROVIDERS = {
@@ -80,6 +83,10 @@ class VoiceTypingApp(QObject):
 
         self._recording_start_time = None
         self._recording_duration = 0
+        self._limit_timer = QTimer(self)
+        self._limit_timer.setSingleShot(True)
+        self._limit_timer.setInterval(MAX_RECORDING_SEC * 1000)
+        self._limit_timer.timeout.connect(self._on_recording_limit)
 
         # 实时润色状态
         self._polish_debounce_timer = QTimer(self)
@@ -160,6 +167,7 @@ class VoiceTypingApp(QObject):
         print(f"[PERF] ② 主线程收到信号 → {t0:.3f} (距按键 {(t0 - getattr(self, '_t_keypress', t0))*1000:.0f}ms)")
         self._recording_start_time = time.time()
         self._is_recording = True
+        self._limit_timer.start()
         self._session += 1
         self._cached_polished_text = ""
         self._polish_source_text = ""
@@ -208,6 +216,14 @@ class VoiceTypingApp(QObject):
         if self._recorder:
             self._recorder.stop()
             self._overlay.start_processing()
+
+    def _on_recording_limit(self):
+        """单次录音到上限：停止录音，已识别的文字照常润色、粘贴"""
+        if not self._is_recording:
+            return
+        print(f"[录音] 已达单次上限 {MAX_RECORDING_SEC}s，自动停止")
+        self._hotkey.stop_at_limit()
+        self._on_recording_stop_main_thread()
 
     @pyqtSlot(str)
     def _on_recording_done(self, text):
